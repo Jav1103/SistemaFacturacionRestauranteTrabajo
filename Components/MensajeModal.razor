@@ -1,0 +1,88 @@
+@if (!string.IsNullOrWhiteSpace(Texto))
+{
+    <div class="mensaje-modal-backdrop">
+        <div class="mensaje-modal-card">
+            <div class="mensaje-modal-icon @TipoCss">@Icono</div>
+            <h3>@Titulo</h3>
+            <p>@Texto</p>
+            <button class="btn-main" @onclick="Cerrar">OK</button>
+        </div>
+    </div>
+}
+
+<style>
+    .mensaje-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 3000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, .45);
+    }
+
+    .mensaje-modal-card {
+        width: min(420px, 92vw);
+        padding: 28px;
+        border: 1px solid rgba(255, 255, 255, .85);
+        border-radius: 18px;
+        background: #20282b;
+        color: #fff;
+        text-align: center;
+        box-shadow: 0 18px 45px rgba(0, 0, 0, .35);
+    }
+
+    .mensaje-modal-card h3 {
+        margin: 10px 0 8px;
+        font-size: 1.35rem;
+        font-weight: 800;
+    }
+
+    .mensaje-modal-card p {
+        margin: 0 0 20px;
+        line-height: 1.5;
+    }
+
+    .mensaje-modal-icon {
+        width: 54px;
+        height: 54px;
+        margin: 0 auto;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        font-size: 1.7rem;
+        font-weight: 900;
+        border: 1px solid rgba(255, 255, 255, .8);
+    }
+
+    .mensaje-modal-icon.success { color: #63f5d2; }
+    .mensaje-modal-icon.warning { color: #ffd166; }
+    .mensaje-modal-icon.danger { color: #ff7b7b; }
+</style>
+
+@code {
+    [Parameter] public string? Texto { get; set; }
+    [Parameter] public string Clase { get; set; } = "alert-success";
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    // Define el título del modal según el tipo de mensaje enviado desde cada CRUD.
+    private string Titulo => Clase.Contains("danger") ? "Error"
+        : Clase.Contains("warning") ? "Aviso"
+        : "Operación correcta";
+
+    private string Icono => Clase.Contains("danger") ? "!"
+        : Clase.Contains("warning") ? "!"
+        : "✓";
+
+    private string TipoCss => Clase.Contains("danger") ? "danger"
+        : Clase.Contains("warning") ? "warning"
+        : "success";
+
+    private async Task Cerrar()
+    {
+        if (OnCerrar.HasDelegate)
+        {
+            await OnCerrar.InvokeAsync();
+        }
+    }
+}

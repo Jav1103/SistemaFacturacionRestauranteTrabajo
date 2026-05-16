@@ -1,0 +1,36 @@
+@page "/dashboard"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@inject AppDbContext Db
+
+<PageTitle>Restaurante Sabor Y Fuego </PageTitle>
+
+<div class="crud-header">
+    <div><span class="eyebrow">Panel general</span><h1>Dashboard</h1></div>
+</div>
+
+<div class="metric-grid">
+    <div class="metric-card"><span>Total vendido</span><strong>C$ @totalVentas.ToString("N2")</strong></div>
+    <div class="metric-card"><span>Facturas</span><strong>@facturas</strong></div>
+    <div class="metric-card"><span>Productos activos</span><strong>@productosActivos</strong></div>
+    <div class="metric-card"><span>Caja abierta</span><strong>@cajasAbiertas</strong></div>
+</div>
+
+<div class="report-grid">
+    <div class="report-card"><h3>Últimas facturas</h3>@if(ultimasFacturas.Any()){<table class="table"><thead><tr><th>Número</th><th>Fecha</th><th>Total</th></tr></thead><tbody>@foreach(var f in ultimasFacturas){<tr><td>@f.NumeroFactura</td><td>@f.Fecha.ToString("dd/MM/yyyy")</td><td>C$ @((f.Total??0).ToString("N2"))</td></tr>}</tbody></table>}else{<p class="text-muted">No hay facturas.</p>}</div>
+    <div class="report-card"><h3>Inventario bajo</h3>@if(productosBajos.Any()){<table class="table"><thead><tr><th>Producto</th><th>Stock</th></tr></thead><tbody>@foreach(var p in productosBajos){<tr><td>@p.NombreProducto</td><td>@p.StockActual</td></tr>}</tbody></table>}else{<p class="text-muted">No hay productos con stock bajo.</p>}</div>
+</div>
+
+@code{
+    decimal totalVentas; int facturas; int productosActivos; int cajasAbiertas;
+    List<Factura> ultimasFacturas=new(); List<Producto> productosBajos=new();
+    protected override async Task OnInitializedAsync(){
+        totalVentas = await Db.Facturas.SumAsync(f => f.Total ?? 0);
+        facturas = await Db.Facturas.CountAsync();
+        productosActivos = await Db.Productos.CountAsync(p => p.Activo == true);
+        cajasAbiertas = await Db.Cajas.CountAsync(c => c.Estado != null && c.Estado.ToLower().Contains("abierta"));
+        ultimasFacturas = await Db.Facturas.AsNoTracking().OrderByDescending(f=>f.IdFactura).Take(6).ToListAsync();
+        productosBajos = await Db.Productos.AsNoTracking().Where(p => (p.StockActual ?? 0) <= 5).OrderBy(p=>p.StockActual).Take(8).ToListAsync();
+    }
+}

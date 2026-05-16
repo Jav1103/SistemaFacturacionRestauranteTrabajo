@@ -1,0 +1,412 @@
+@page "/detallefactura"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@using DetalleModel = SistemaFacturacionRestaurante.Models.DetalleFactura
+@inject AppDbContext Db
+
+<PageTitle>Detalle Factura</PageTitle>
+
+<div class="crud-header">
+    <div>
+        <span class="eyebrow">Ventas</span>
+        <h1>Detalle Factura</h1>
+    </div>
+</div>
+
+@* Modal central para mostrar mensajes de guardado, validación o error. *@
+<MensajeModal Texto="@mensaje" Clase="@claseMensaje" OnCerrar="@CerrarMensaje" />
+
+<div class="crud-grid">
+    <section class="panel">
+        <div class="panel-head">
+            <h2>@(editando ? "Editar detalle" : "Nuevo detalle")</h2>
+        </div>
+        <div class="panel-body">
+            <div class="mb-3">
+                <label class="form-label">Factura</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdFactura">
+                    <option value="0">Seleccione factura</option>
+                    @foreach (var f in facturas)
+                    {
+                        <option value="@f.IdFactura">@f.NumeroFactura - @f.IdClienteNavigation.Nombre @f.IdClienteNavigation.Apellido</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Producto opcional</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdProducto">
+                    <option value="">Sin producto</option>
+                    @foreach (var p in productos)
+                    {
+                        <option value="@p.IdProducto">@p.NombreProducto - C$ @((p.PrecioVenta ?? 0).ToString("N2")) - Stock: @(p.StockActual ?? 0)</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Combo opcional</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdCombo">
+                    <option value="">Sin combo</option>
+                    @foreach (var c in combos)
+                    {
+                        <option value="@c.IdCombo">@c.NombreCombo - C$ @((c.PrecioCombo ?? 0).ToString("N2"))</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="two-col">
+                <div class="mb-3">
+                    <label class="form-label">Cantidad</label>
+                    <InputNumber class="form-control" @bind-Value="actual.Cantidad" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Precio unitario</label>
+                    <InputNumber class="form-control" @bind-Value="actual.PrecioUnitario" />
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Subtotal</label>
+                <InputNumber class="form-control" @bind-Value="actual.Subtotal" />
+            </div>
+
+            <div class="d-flex gap-2">
+                <button class="btn-main" @onclick="Guardar">@(editando ? "Actualizar" : "Guardar")</button>
+                <button class="btn-soft" @onclick="Limpiar">Limpiar</button>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2>Listado</h2>
+            <span class="badge-soft">@Filtrados.Count() detalle(s)</span>
+        </div>
+        <div class="panel-body">
+            <div class="searchbar">
+                <InputText class="form-control" placeholder="Buscar factura, producto o combo..." @bind-Value="busqueda" @bind-Value:event="oninput" />
+            </div>
+            @Tabla()
+        </div>
+    </section>
+</div>
+
+@code {
+    List<DetalleModel> datos = new();
+    List<Factura> facturas = new();
+    List<Producto> productos = new();
+    List<Combo> combos = new();
+    DetalleModel actual = new() { Cantidad = 1 };
+    bool editando;
+    string busqueda = "";
+    int pagina = 1, tamanoPagina = 8;
+    string? mensaje;
+    string claseMensaje = "alert-success";
+
+    IEnumerable<DetalleModel> Filtrados => datos.Where(x => string.IsNullOrWhiteSpace(busqueda) || $"{x.IdDetalle} {x.IdFacturaNavigation?.NumeroFactura} {x.IdProductoNavigation?.NombreProducto} {x.IdComboNavigation?.NombreCombo}".Contains(busqueda, StringComparison.OrdinalIgnoreCase));
+    IEnumerable<DetalleModel> Paginados => Filtrados.Skip((pagina - 1) * tamanoPagina).Take(tamanoPagina);
+    int TotalPaginas => Math.Max(1, (int)Math.Ceiling(Filtrados.Count() / (double)tamanoPagina));
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    async Task Cargar()
+    {
+        facturas = await Db.Facturas.Include(f => f.IdClienteNavigation).AsNoTracking().OrderByDescending(f => f.IdFactura).ToListAsync();
+        productos = await Db.Productos.AsNoTracking().OrderBy(p => p.NombreProducto).ToListAsync();
+        combos = await Db.Combos.AsNoTracking().OrderBy(c => c.NombreCombo).ToListAsync();
+        datos = await Db.DetalleFacturas
+            .Include(d => d.IdFacturaNavigation)
+            .Include(d => d.IdProductoNavigation)
+            .Include(d => d.IdComboNavigation)
+            .AsNoTracking()
+            .OrderByDescending(x => x.IdDetalle)
+            .ToListAsync();
+    }
+
+    RenderFragment Tabla() => @<div>
+        @if (!Paginados.Any())
+        {
+            <div class="alert alert-info">No hay detalles registrados.</div>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr><th>ID</th><th>Factura</th><th>Producto</th><th>Combo</th><th>Cant.</th><th>Precio</th><th>Subtotal</th><th>Acciones</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in Paginados)
+                    {
+                        <tr>
+                            <td>@x.IdDetalle</td>
+                            <td>@x.IdFacturaNavigation?.NumeroFactura</td>
+                            <td>@(x.IdProductoNavigation?.NombreProducto ?? "-")</td>
+                            <td>@(x.IdComboNavigation?.NombreCombo ?? "-")</td>
+                            <td>@x.Cantidad</td>
+                            <td>C$ @((x.PrecioUnitario ?? 0).ToString("N2"))</td>
+                            <td>C$ @((x.Subtotal ?? 0).ToString("N2"))</td>
+                            <td>
+                                <button class="btn-edit me-1" @onclick="() => Editar(x)">Editar</button>
+                                <button class="btn-delete" @onclick="() => Eliminar(x.IdDetalle)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @Paginador()
+        }
+    </div>;
+
+    RenderFragment Paginador() => @<div class="pager">
+        <span>Página @pagina de @TotalPaginas</span>
+        <div>
+            <button class="btn-soft me-2" disabled="@(pagina <= 1)" @onclick="() => pagina--">Anterior</button>
+            <button class="btn-soft" disabled="@(pagina >= TotalPaginas)" @onclick="() => pagina++">Siguiente</button>
+        </div>
+    </div>;
+
+    async Task Guardar()
+    {
+        try
+        {
+            if (actual.IdFactura <= 0)
+            {
+                Msg("Seleccione una factura.", "alert-warning");
+                return;
+            }
+
+            if (actual.IdProducto == null && actual.IdCombo == null)
+            {
+                Msg("Seleccione producto o combo.", "alert-warning");
+                return;
+            }
+
+            if (actual.IdProducto != null && actual.IdCombo != null)
+            {
+                Msg("Seleccione solo producto o solo combo.", "alert-warning");
+                return;
+            }
+
+            if (actual.Cantidad <= 0)
+            {
+                Msg("La cantidad debe ser mayor que cero.", "alert-warning");
+                return;
+            }
+
+            var detalleAnterior = editando
+                ? await Db.DetalleFacturas.AsNoTracking().FirstOrDefaultAsync(d => d.IdDetalle == actual.IdDetalle)
+                : null;
+
+            // Antes de guardar se valida que exista inventario suficiente para el producto seleccionado.
+            if (actual.IdProducto != null)
+            {
+                var stockDisponible = await ObtenerStockDisponible(actual.IdProducto.Value);
+
+                if (detalleAnterior?.IdProducto == actual.IdProducto)
+                    stockDisponible += detalleAnterior.Cantidad;
+
+                if (stockDisponible < actual.Cantidad)
+                {
+                    Msg($"No hay inventario suficiente. Stock disponible: {stockDisponible}.", "alert-warning");
+                    return;
+                }
+            }
+
+            if ((actual.PrecioUnitario ?? 0) <= 0)
+                actual.PrecioUnitario = await ObtenerPrecio();
+
+            actual.Subtotal = actual.Cantidad * (actual.PrecioUnitario ?? 0);
+
+            // Si se edita o elimina un producto anterior, primero se reintegra su cantidad al inventario.
+            if (detalleAnterior?.IdProducto != null)
+                await ReintegrarInventarioProducto(detalleAnterior.IdProducto.Value, detalleAnterior.Cantidad);
+
+            // Al facturar un producto, se descuenta automáticamente del inventario y del stock actual.
+            if (actual.IdProducto != null)
+                await DescontarInventarioProducto(actual.IdProducto.Value, actual.Cantidad);
+
+            if (editando)
+                Db.DetalleFacturas.Update(actual);
+            else
+                Db.DetalleFacturas.Add(actual);
+
+            await Db.SaveChangesAsync();
+            await ActualizarFactura(actual.IdFactura);
+
+            Msg("Detalle guardado. El inventario fue actualizado correctamente.", "alert-success");
+            Limpiar();
+            await Cargar();
+        }
+        catch (Exception ex)
+        {
+            Db.ChangeTracker.Clear();
+            Msg($"Error: {ex.Message}", "alert-danger");
+        }
+    }
+
+    async Task<decimal> ObtenerPrecio()
+    {
+        if (actual.IdProducto != null)
+        {
+            var p = await Db.Productos.FindAsync(actual.IdProducto.Value);
+            return p?.PrecioVenta ?? 0;
+        }
+
+        if (actual.IdCombo != null)
+        {
+            var c = await Db.Combos.FindAsync(actual.IdCombo.Value);
+            return c?.PrecioCombo ?? 0;
+        }
+
+        return 0;
+    }
+
+    async Task<int> ObtenerStockDisponible(int idProducto)
+    {
+        var producto = await Db.Productos.AsNoTracking().FirstOrDefaultAsync(p => p.IdProducto == idProducto);
+        var stockProducto = producto?.StockActual;
+
+        if (stockProducto != null)
+            return stockProducto.Value;
+
+        return await Db.Inventarios
+            .Where(i => i.IdProducto == idProducto)
+            .SumAsync(i => i.Cantidad ?? 0);
+    }
+
+    async Task DescontarInventarioProducto(int idProducto, int cantidad)
+    {
+        var producto = await Db.Productos.FindAsync(idProducto);
+        if (producto == null)
+            throw new InvalidOperationException("No se encontró el producto seleccionado.");
+
+        var stockActual = producto.StockActual ?? await Db.Inventarios.Where(i => i.IdProducto == idProducto).SumAsync(i => i.Cantidad ?? 0);
+        if (stockActual < cantidad)
+            throw new InvalidOperationException($"No hay inventario suficiente. Stock disponible: {stockActual}.");
+
+        producto.StockActual = stockActual - cantidad;
+
+        var entradas = await Db.Inventarios
+            .Where(i => i.IdProducto == idProducto && (i.Cantidad ?? 0) > 0)
+            .OrderBy(i => i.FechaIngreso)
+            .ThenBy(i => i.IdInventario)
+            .ToListAsync();
+
+        var pendiente = cantidad;
+        foreach (var entrada in entradas)
+        {
+            if (pendiente <= 0)
+                break;
+
+            var disponible = entrada.Cantidad ?? 0;
+            var descuento = Math.Min(disponible, pendiente);
+            entrada.Cantidad = disponible - descuento;
+            pendiente -= descuento;
+        }
+    }
+
+    async Task ReintegrarInventarioProducto(int idProducto, int cantidad)
+    {
+        if (cantidad <= 0)
+            return;
+
+        var producto = await Db.Productos.FindAsync(idProducto);
+        if (producto != null)
+            producto.StockActual = (producto.StockActual ?? 0) + cantidad;
+
+        var entrada = await Db.Inventarios
+            .Where(i => i.IdProducto == idProducto)
+            .OrderByDescending(i => i.IdInventario)
+            .FirstOrDefaultAsync();
+
+        if (entrada != null)
+        {
+            entrada.Cantidad = (entrada.Cantidad ?? 0) + cantidad;
+        }
+        else
+        {
+            Db.Inventarios.Add(new SistemaFacturacionRestaurante.Models.Inventario
+            {
+                IdProducto = idProducto,
+                Cantidad = cantidad,
+                CostoUnitario = 0,
+                FechaIngreso = DateOnly.FromDateTime(DateTime.Today)
+            });
+        }
+    }
+
+    async Task ActualizarFactura(int id)
+    {
+        var factura = await Db.Facturas.FindAsync(id);
+        if (factura != null)
+        {
+            var subtotal = await Db.DetalleFacturas.Where(d => d.IdFactura == id).SumAsync(d => d.Subtotal ?? 0);
+            factura.Subtotal = subtotal;
+            factura.Impuesto = subtotal * 0.15m;
+            factura.Total = factura.Subtotal + factura.Impuesto;
+            await Db.SaveChangesAsync();
+        }
+    }
+
+    void Editar(DetalleModel x)
+    {
+        actual = new DetalleModel
+        {
+            IdDetalle = x.IdDetalle,
+            IdFactura = x.IdFactura,
+            IdProducto = x.IdProducto,
+            IdCombo = x.IdCombo,
+            Cantidad = x.Cantidad,
+            PrecioUnitario = x.PrecioUnitario,
+            Subtotal = x.Subtotal
+        };
+        editando = true;
+    }
+
+    async Task Eliminar(int id)
+    {
+        try
+        {
+            var x = await Db.DetalleFacturas.FindAsync(id);
+            if (x != null)
+            {
+                var idFactura = x.IdFactura;
+
+                // Al eliminar un detalle con producto, se devuelve la cantidad al inventario.
+                if (x.IdProducto != null)
+                    await ReintegrarInventarioProducto(x.IdProducto.Value, x.Cantidad);
+
+                Db.DetalleFacturas.Remove(x);
+                await Db.SaveChangesAsync();
+                await ActualizarFactura(idFactura);
+
+                Msg("Detalle eliminado. El inventario fue actualizado correctamente.", "alert-success");
+                await Cargar();
+            }
+        }
+        catch
+        {
+            Db.ChangeTracker.Clear();
+            Msg("No se puede eliminar porque tiene pagos relacionados.", "alert-danger");
+        }
+    }
+
+    void Limpiar()
+    {
+        actual = new DetalleModel { Cantidad = 1 };
+        editando = false;
+    }
+
+    void Msg(string t, string c)
+    {
+        mensaje = t;
+        claseMensaje = c;
+    }
+
+    void CerrarMensaje()
+    {
+        mensaje = null;
+    }
+}

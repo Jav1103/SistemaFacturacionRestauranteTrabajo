@@ -1,0 +1,17 @@
+@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <NavMenu />
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <div class="topbar-title"> Restaurante</div>
+                <small class="text-muted">Sistema local de facturación y administración</small>
+            </div>
+            <div class="topbar-user">👨‍🍳 Admin</div>
+        </header>
+        <section class="page">
+            @Body
+        </section>
+    </main>
+</div>

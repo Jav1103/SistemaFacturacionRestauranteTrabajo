@@ -1,0 +1,37 @@
+@page "/"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@inject AppDbContext Db
+
+<PageTitle>Restaurante Sabor Y Fuego</PageTitle>
+
+<div class="hero">
+    <span class="eyebrow">Sistema de facturación</span>
+    <h1>Restaurante Sabor Y Fuego</h1>
+  
+    <div class="d-flex gap-2 flex-wrap mt-4">
+        <a class="btn-soft text-decoration-none" href="facturas">Crear factura</a>
+        <a class="btn-soft text-decoration-none" href="reportes">Ver reportes</a>
+        <a class="btn-soft text-decoration-none" href="productos">Administrar menú</a>
+    </div>
+</div>
+
+<div class="metric-grid">
+    <div class="metric-card"><span>Productos del menú</span><strong>@productos</strong></div>
+    <div class="metric-card"><span>Facturas registradas</span><strong>@facturas</strong></div>
+    <div class="metric-card"><span>Clientes</span><strong>@clientes</strong></div>
+    <div class="metric-card"><span>Mesas ocupadas</span><strong>@mesasOcupadas</strong></div>
+</div>
+
+
+
+@code{
+    int productos, facturas, clientes, mesasOcupadas;
+    protected override async Task OnInitializedAsync(){
+        productos = await Db.Productos.CountAsync();
+        facturas = await Db.Facturas.CountAsync();
+        clientes = await Db.Clientes.CountAsync();
+        mesasOcupadas = await Db.Mesas.CountAsync(m => m.Estado != null && m.Estado.ToLower().Contains("ocup"));
+    }
+}

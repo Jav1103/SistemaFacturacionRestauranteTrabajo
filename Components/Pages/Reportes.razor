@@ -1,0 +1,309 @@
+@page "/reportes"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.JSInterop
+@using SistemaFacturacionRestaurante.Models
+@using DeliveryModel = SistemaFacturacionRestaurante.Models.Delivery
+@inject AppDbContext Db
+@inject IJSRuntime JS
+
+<PageTitle>Reportes</PageTitle>
+
+<div class="crud-header">
+    <div>
+        <span class="eyebrow">Consultas</span>
+        <h1>Reportes</h1>
+    </div>
+</div>
+
+<div class="metric-grid">
+    <div class="metric-card"><span>Ventas registradas</span><strong>C$ @ventas.ToString("N2")</strong></div>
+    <div class="metric-card"><span>Impuestos calculados</span><strong>C$ @impuestos.ToString("N2")</strong></div>
+    <div class="metric-card"><span>Pagos registrados</span><strong>C$ @pagos.ToString("N2")</strong></div>
+    <div class="metric-card"><span>Delivery pendientes</span><strong>@deliveryPendientes</strong></div>
+</div>
+
+<div class="report-grid">
+    <div class="report-card">
+        <h3>Ventas por factura</h3>
+        <table class="table">
+            <thead>
+                <tr><th>Factura</th><th>Cliente</th><th>Total</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var f in facturas)
+                {
+                    <tr><td>@f.NumeroFactura</td><td>@(f.IdClienteNavigation?.Nombre) @(f.IdClienteNavigation?.Apellido)</td><td>C$ @((f.Total ?? 0).ToString("N2"))</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="report-card">
+        <h3>Productos con stock bajo (≤ @StockMinimo)</h3>
+        <table class="table">
+            <thead>
+                <tr><th>Producto</th><th>Categoría</th><th>Stock</th></tr>
+            </thead>
+            <tbody>
+                @if (!productosBajos.Any())
+                {
+                    <tr><td colspan="3">No hay productos con stock bajo.</td></tr>
+                }
+                else
+                {
+                    @foreach (var p in productosBajos)
+                    {
+                        <tr><td>@p.NombreProducto</td><td>@p.Categoria</td><td>@p.StockActual</td></tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="report-card">
+        <h3>Movimientos de caja recientes</h3>
+        <table class="table">
+            <thead>
+                <tr><th>Tipo</th><th>Concepto</th><th>Monto</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var m in movimientos)
+                {
+                    <tr><td>@m.TipoMovimiento</td><td>@m.Concepto</td><td>C$ @((m.Monto ?? 0).ToString("N2"))</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="report-card">
+        <h3>Pedidos delivery</h3>
+        <table class="table">
+            <thead>
+                <tr><th>ID</th><th>Teléfono</th><th>Estado</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var d in deliveries)
+                {
+                    <tr><td>@d.IdDelivery</td><td>@d.Telefono</td><td>@d.Estado</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="d-flex justify-content-center gap-2 mt-3">
+    <button class="btn-soft" @onclick="DescargarReportes">Descargar datos</button>
+    <button class="btn-soft" @onclick="ImprimirReportes">Imprimir datos</button>
+</div>
+
+@code {
+    decimal ventas, impuestos, pagos;
+    int deliveryPendientes;
+    List<Factura> facturas = new();
+    List<ProductoStockBajo> productosBajos = new();
+    const int StockMinimo = 10;
+    List<MovimientoCaja> movimientos = new();
+    List<DeliveryModel> deliveries = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarReportes();
+    }
+
+    // Carga desde SQL Server los datos resumidos que se muestran en la pantalla de reportes.
+    async Task CargarReportes()
+    {
+        ventas = await Db.Facturas.SumAsync(f => f.Total ?? 0);
+        impuestos = await Db.Facturas.SumAsync(f => f.Impuesto ?? 0);
+        pagos = await Db.Pagos.SumAsync(p => p.Monto ?? 0);
+        deliveryPendientes = await Db.Deliveries.CountAsync(d => d.Estado != null && d.Estado.ToLower().Contains("pend"));
+        facturas = await Db.Facturas.Include(f => f.IdClienteNavigation).AsNoTracking().OrderByDescending(f => f.IdFactura).Take(10).ToListAsync();
+        productosBajos = await Db.Productos
+            .Include(p => p.IdCategoriaNavigation)
+            .AsNoTracking()
+            .Where(p => (p.StockActual ?? 0) <= StockMinimo)
+            .OrderBy(p => p.StockActual)
+            .Take(10)
+            .Select(p => new ProductoStockBajo
+            {
+                NombreProducto = p.NombreProducto,
+                Categoria = p.IdCategoriaNavigation.NombreCategoria,
+                StockActual = p.StockActual ?? 0
+            })
+            .ToListAsync();
+        movimientos = await Db.MovimientoCajas.AsNoTracking().OrderByDescending(m => m.IdMovimiento).Take(10).ToListAsync();
+        deliveries = await Db.Deliveries.AsNoTracking().OrderByDescending(d => d.IdDelivery).Take(10).ToListAsync();
+    }
+
+    // Descarga los reportes visibles en un solo archivo CSV.
+    async Task DescargarReportes()
+    {
+        var csv = new System.Text.StringBuilder();
+        csv.AppendLine("Resumen");
+        csv.AppendLine($"Ventas registradas,C$ {ventas:N2}");
+        csv.AppendLine($"Impuestos calculados,C$ {impuestos:N2}");
+        csv.AppendLine($"Pagos registrados,C$ {pagos:N2}");
+        csv.AppendLine($"Delivery pendientes,{deliveryPendientes}");
+        csv.AppendLine();
+
+        csv.AppendLine("Ventas por factura");
+        csv.AppendLine("Factura,Cliente,Total");
+        foreach (var f in facturas)
+        {
+            csv.AppendLine(string.Join(",", Csv(f.NumeroFactura), Csv($"{f.IdClienteNavigation?.Nombre} {f.IdClienteNavigation?.Apellido}"), Csv($"C$ {(f.Total ?? 0):N2}")));
+        }
+        csv.AppendLine();
+
+        csv.AppendLine("Productos con stock bajo");
+        csv.AppendLine("Producto,Categoria,Stock");
+        if (!productosBajos.Any())
+        {
+            csv.AppendLine(Csv("No hay productos con stock bajo."));
+        }
+        else
+        {
+            foreach (var p in productosBajos)
+            {
+                csv.AppendLine(string.Join(",", Csv(p.NombreProducto), Csv(p.Categoria), Csv(p.StockActual.ToString())));
+            }
+        }
+        csv.AppendLine();
+
+        csv.AppendLine("Movimientos de caja recientes");
+        csv.AppendLine("Tipo,Concepto,Monto");
+        foreach (var m in movimientos)
+        {
+            csv.AppendLine(string.Join(",", Csv(m.TipoMovimiento), Csv(m.Concepto), Csv($"C$ {(m.Monto ?? 0):N2}")));
+        }
+        csv.AppendLine();
+
+        csv.AppendLine("Pedidos delivery");
+        csv.AppendLine("ID,Telefono,Estado");
+        foreach (var d in deliveries)
+        {
+            csv.AppendLine(string.Join(",", Csv(d.IdDelivery.ToString()), Csv(d.Telefono), Csv(d.Estado)));
+        }
+
+        await DescargarArchivo("reportes.csv", csv.ToString());
+    }
+
+    // Abre una ventana lista para imprimir con las mismas secciones del reporte.
+    async Task ImprimirReportes()
+    {
+        var html = new System.Text.StringBuilder();
+        html.AppendLine("<h1>Reportes del Sistema</h1>");
+        html.AppendLine("<h2>Resumen general</h2>");
+        html.AppendLine("<table><tbody>");
+        html.AppendLine($"<tr><th>Ventas registradas</th><td>C$ {Html(ventas.ToString("N2"))}</td></tr>");
+        html.AppendLine($"<tr><th>Impuestos calculados</th><td>C$ {Html(impuestos.ToString("N2"))}</td></tr>");
+        html.AppendLine($"<tr><th>Pagos registrados</th><td>C$ {Html(pagos.ToString("N2"))}</td></tr>");
+        html.AppendLine($"<tr><th>Delivery pendientes</th><td>{deliveryPendientes}</td></tr>");
+        html.AppendLine("</tbody></table>");
+
+        html.AppendLine("<h2>Ventas por factura</h2>");
+        html.AppendLine("<table><thead><tr><th>Factura</th><th>Cliente</th><th>Total</th></tr></thead><tbody>");
+        foreach (var f in facturas)
+        {
+            html.AppendLine($"<tr><td>{Html(f.NumeroFactura)}</td><td>{Html($"{f.IdClienteNavigation?.Nombre} {f.IdClienteNavigation?.Apellido}")}</td><td>C$ {Html((f.Total ?? 0).ToString("N2"))}</td></tr>");
+        }
+        html.AppendLine("</tbody></table>");
+
+        html.AppendLine($"<h2>Productos con stock bajo (≤ {StockMinimo})</h2>");
+        html.AppendLine("<table><thead><tr><th>Producto</th><th>Categoría</th><th>Stock</th></tr></thead><tbody>");
+        if (!productosBajos.Any())
+        {
+            html.AppendLine("<tr><td colspan='3'>No hay productos con stock bajo.</td></tr>");
+        }
+        else
+        {
+            foreach (var p in productosBajos)
+            {
+                html.AppendLine($"<tr><td>{Html(p.NombreProducto)}</td><td>{Html(p.Categoria)}</td><td>{p.StockActual}</td></tr>");
+            }
+        }
+        html.AppendLine("</tbody></table>");
+
+        html.AppendLine("<h2>Movimientos de caja recientes</h2>");
+        html.AppendLine("<table><thead><tr><th>Tipo</th><th>Concepto</th><th>Monto</th></tr></thead><tbody>");
+        foreach (var m in movimientos)
+        {
+            html.AppendLine($"<tr><td>{Html(m.TipoMovimiento)}</td><td>{Html(m.Concepto)}</td><td>C$ {Html((m.Monto ?? 0).ToString("N2"))}</td></tr>");
+        }
+        html.AppendLine("</tbody></table>");
+
+        html.AppendLine("<h2>Pedidos delivery</h2>");
+        html.AppendLine("<table><thead><tr><th>ID</th><th>Teléfono</th><th>Estado</th></tr></thead><tbody>");
+        foreach (var d in deliveries)
+        {
+            html.AppendLine($"<tr><td>{d.IdDelivery}</td><td>{Html(d.Telefono)}</td><td>{Html(d.Estado)}</td></tr>");
+        }
+        html.AppendLine("</tbody></table>");
+
+        await ImprimirHtml("Reportes", html.ToString());
+    }
+
+    async Task DescargarArchivo(string nombreArchivo, string contenido)
+    {
+        var script = $@"
+            (() => {{
+                const blob = new Blob([{System.Text.Json.JsonSerializer.Serialize(contenido)}], {{ type: 'text/csv;charset=utf-8;' }});
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = {System.Text.Json.JsonSerializer.Serialize(nombreArchivo)};
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(link.href);
+            }})();";
+
+        await JS.InvokeVoidAsync("eval", script);
+    }
+
+    async Task ImprimirHtml(string titulo, string cuerpo)
+    {
+        var htmlCompleto = $@"
+            <html>
+            <head>
+                <title>{Html(titulo)}</title>
+                <style>
+                    body {{ font-family: Arial, sans-serif; padding: 24px; }}
+                    h1 {{ font-size: 22px; margin-bottom: 16px; }}
+                    h2 {{ font-size: 16px; margin-top: 22px; }}
+                    table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; }}
+                    th, td {{ border: 1px solid #333; padding: 8px; font-size: 12px; text-align: left; }}
+                    th {{ background: #eeeeee; }}
+                </style>
+            </head>
+            <body>{cuerpo}</body>
+            </html>";
+
+        var script = $@"
+            (() => {{
+                const w = window.open('', '_blank');
+                w.document.open();
+                w.document.write({System.Text.Json.JsonSerializer.Serialize(htmlCompleto)});
+                w.document.close();
+                w.focus();
+                w.print();
+            }})();";
+
+        await JS.InvokeVoidAsync("eval", script);
+    }
+
+    string Csv(string? valor)
+    {
+        valor ??= "";
+        valor = valor.Replace("\"", "\"\"");
+        return $"\"{valor}\"";
+    }
+
+    string Html(string? valor) => System.Net.WebUtility.HtmlEncode(valor ?? "");
+
+    class ProductoStockBajo
+    {
+        public string? NombreProducto { get; set; }
+        public string? Categoria { get; set; }
+        public int StockActual { get; set; }
+    }
+}

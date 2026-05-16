@@ -1,0 +1,24 @@
+@page "/categorias"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@using CategoriaModel = SistemaFacturacionRestaurante.Models.Categorium
+@inject AppDbContext Db
+<PageTitle>Categorías</PageTitle>
+<div class="crud-header"><div><span class="eyebrow">Catálogo</span><h1>Categorías</h1></div></div>
+@* Modal central para mostrar mensajes de guardado, validación o error. *@
+<MensajeModal Texto="@mensaje" Clase="@claseMensaje" OnCerrar="@CerrarMensaje" />
+<div class="crud-grid"><section class="panel"><div class="panel-head"><h2>@(editando?"Editar categoría":"Nueva categoría")</h2></div><div class="panel-body"><EditForm Model="actual" OnValidSubmit="Guardar"><DataAnnotationsValidator/><div class="mb-3"><label class="form-label">Nombre</label><InputText class="form-control" @bind-Value="actual.NombreCategoria" /></div><div class="mb-3"><label class="form-label">Descripción</label><InputTextArea class="form-control" @bind-Value="actual.Descripcion" /></div><div class="d-flex gap-2"><button class="btn-main" type="submit">@(editando?"Actualizar":"Guardar")</button><button class="btn-soft" type="button" @onclick="Limpiar">Limpiar</button></div></EditForm></div></section><section class="panel"><div class="panel-head"><h2>Listado</h2><span class="badge-soft">@Filtrados.Count() registro(s)</span></div><div class="panel-body"><div class="searchbar"><InputText class="form-control" placeholder="Buscar categoría..." @bind-Value="busqueda" @bind-Value:event="oninput"/><button class="btn-soft" @onclick="()=>pagina=1">Buscar</button></div>@Tabla()</div></section></div>
+@code{
+    List<CategoriaModel> datos=new(); CategoriaModel actual=new(); bool editando=false; string busqueda=""; int pagina=1, tamanoPagina=8; string? mensaje; string claseMensaje="alert-success";
+    IEnumerable<CategoriaModel> Filtrados => datos.Where(x => string.IsNullOrWhiteSpace(busqueda) || $"{x.IdCategoria} {x.NombreCategoria} {x.Descripcion}".Contains(busqueda,StringComparison.OrdinalIgnoreCase));
+    IEnumerable<CategoriaModel> Paginados => Filtrados.Skip((pagina-1)*tamanoPagina).Take(tamanoPagina); int TotalPaginas => Math.Max(1,(int)Math.Ceiling(Filtrados.Count()/(double)tamanoPagina));
+    protected override async Task OnInitializedAsync()=> await Cargar();
+    async Task Cargar(){datos=await Db.Categoria.AsNoTracking().OrderByDescending(x=>x.IdCategoria).ToListAsync(); if(pagina>TotalPaginas) pagina=TotalPaginas;}
+    RenderFragment Tabla()=>@<div>@if(!Paginados.Any()){<div class="alert alert-info">No hay datos registrados.</div>}else{<div class="table-responsive"><table class="table"><thead><tr><th>ID</th><th>Nombre</th><th>Descripción</th><th>Acciones</th></tr></thead><tbody>@foreach(var x in Paginados){<tr><td>@x.IdCategoria</td><td>@x.NombreCategoria</td><td>@x.Descripcion</td><td><button class="btn-edit me-1" @onclick="()=>Editar(x)">Editar</button><button class="btn-delete" @onclick="()=>Eliminar(x.IdCategoria)">Eliminar</button></td></tr>}</tbody></table></div>@Paginador()}</div>;
+    RenderFragment Paginador()=>@<div class="pager"><span>Página @pagina de @TotalPaginas</span><div><button class="btn-soft me-2" disabled="@(pagina<=1)" @onclick="()=>pagina--">Anterior</button><button class="btn-soft" disabled="@(pagina>=TotalPaginas)" @onclick="()=>pagina++">Siguiente</button></div></div>;
+    async Task Guardar(){try{if(string.IsNullOrWhiteSpace(actual.NombreCategoria)){Mensaje("Escriba el nombre de la categoría.","alert-warning");return;} if(editando) Db.Categoria.Update(actual); else Db.Categoria.Add(actual); await Db.SaveChangesAsync(); Mensaje("Datos guardados correctamente.","alert-success"); Limpiar(); await Cargar();}catch(Exception ex){Mensaje($"Error: {ex.Message}","alert-danger");}}
+    void Editar(CategoriaModel x){actual=new CategoriaModel{IdCategoria=x.IdCategoria,NombreCategoria=x.NombreCategoria,Descripcion=x.Descripcion};editando=true;}
+    async Task Eliminar(int id){try{var x=await Db.Categoria.FindAsync(id); if(x!=null){Db.Categoria.Remove(x); await Db.SaveChangesAsync(); Mensaje("Registro eliminado.","alert-success"); await Cargar();}}catch{Mensaje("No se puede eliminar porque tiene datos relacionados.","alert-danger");}}
+    void Limpiar(){actual=new CategoriaModel();editando=false;} void Mensaje(string t,string c){mensaje=t;claseMensaje=c;}
+ void CerrarMensaje(){mensaje=null;}}

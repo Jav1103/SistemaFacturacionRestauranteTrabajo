@@ -1,0 +1,185 @@
+@page "/movimientocaja"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using SistemaFacturacionRestaurante.Models
+@using MovimientoModel = SistemaFacturacionRestaurante.Models.MovimientoCaja
+@inject AppDbContext Db
+<PageTitle>Movimiento Caja</PageTitle>
+<div class="crud-header"><div><span class="eyebrow">Administración</span><h1>Movimiento de caja</h1></div></div>
+@* Modal central para mostrar mensajes de guardado, validación o error. *@
+<MensajeModal Texto="@mensaje" Clase="@claseMensaje" OnCerrar="@CerrarMensaje" />
+<div class="crud-grid"><section class="panel"><div class="panel-head"><h2>@(editando?"Editar movimiento":"Nuevo movimiento")</h2></div><div class="panel-body"><div class="mb-3"><label class="form-label">Caja</label><InputSelect class="form-select" @bind-Value="actual.IdCaja"><option value="0">Seleccione caja</option>@foreach(var c in cajas){<option value="@c.IdCaja">Caja #@c.IdCaja - @c.Estado</option>}</InputSelect></div><div class="mb-3"><label class="form-label">Tipo</label><InputSelect class="form-select" @bind-Value="actual.TipoMovimiento"><option value="Entrada">Entrada</option><option value="Salida">Salida</option></InputSelect></div><div class="mb-3"><label class="form-label">Concepto</label><InputText class="form-control" @bind-Value="actual.Concepto" /></div><div class="mb-3"><label class="form-label">Monto</label><InputNumber class="form-control" @bind-Value="actual.Monto" /></div><div class="mb-3"><label class="form-label">Fecha y hora</label><InputDate class="form-control" @bind-Value="actual.FechaHora" /></div><div class="d-flex gap-2"><button class="btn-main" @onclick="Guardar">@(editando?"Actualizar":"Guardar")</button><button class="btn-soft" @onclick="Limpiar">Limpiar</button></div></div></section><section class="panel"><div class="panel-head"><h2>Listado</h2><span class="badge-soft">@Filtrados.Count() movimiento(s)</span></div><div class="panel-body"><div class="searchbar"><InputText class="form-control" placeholder="Buscar tipo o concepto..." @bind-Value="busqueda" @bind-Value:event="oninput" /></div>@Tabla()</div></section></div>
+@code {
+    List<MovimientoModel> datos = new();
+    List<Caja> cajas = new();
+    MovimientoModel actual = new() { TipoMovimiento = "Entrada", FechaHora = DateTime.Now };
+
+    bool editando;
+    string busqueda = "";
+    int pagina = 1, tamanoPagina = 8;
+    string? mensaje;
+    string claseMensaje = "alert-success";
+
+    IEnumerable<MovimientoModel> Filtrados => datos.Where(x =>
+        string.IsNullOrWhiteSpace(busqueda) ||
+        $"{x.IdMovimiento} {x.TipoMovimiento} {x.Concepto} {x.Monto}".Contains(busqueda, StringComparison.OrdinalIgnoreCase));
+
+    IEnumerable<MovimientoModel> Paginados => Filtrados.Skip((pagina - 1) * tamanoPagina).Take(tamanoPagina);
+    int TotalPaginas => Math.Max(1, (int)Math.Ceiling(Filtrados.Count() / (double)tamanoPagina));
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    // Carga las cajas disponibles y los movimientos registrados desde SQL Server.
+    async Task Cargar()
+    {
+        cajas = await Db.Cajas.AsNoTracking().OrderByDescending(c => c.IdCaja).ToListAsync();
+        datos = await Db.MovimientoCajas
+            .Include(m => m.IdCajaNavigation)
+            .AsNoTracking()
+            .OrderByDescending(x => x.IdMovimiento)
+            .ToListAsync();
+    }
+
+    RenderFragment Tabla() => @<div>
+        @if (!Paginados.Any())
+        {
+            <div class="alert alert-info">No hay movimientos.</div>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr><th>ID</th><th>Caja</th><th>Tipo</th><th>Concepto</th><th>Monto</th><th>Fecha</th><th>Acciones</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in Paginados)
+                    {
+                        <tr>
+                            <td>@x.IdMovimiento</td>
+                            <td>#@x.IdCaja</td>
+                            <td>@x.TipoMovimiento</td>
+                            <td>@x.Concepto</td>
+                            <td>C$ @((x.Monto ?? 0).ToString("N2"))</td>
+                            <td>@x.FechaHora?.ToString("dd/MM/yyyy")</td>
+                            <td>
+                                <button class="btn-edit me-1" @onclick="() => Editar(x)">Editar</button>
+                                <button class="btn-delete" @onclick="() => Eliminar(x.IdMovimiento)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @Paginador()
+        }
+    </div>;
+
+    RenderFragment Paginador() => @<div class="pager">
+        <span>Página @pagina de @TotalPaginas</span>
+        <div>
+            <button class="btn-soft me-2" disabled="@(pagina <= 1)" @onclick="() => pagina--">Anterior</button>
+            <button class="btn-soft" disabled="@(pagina >= TotalPaginas)" @onclick="() => pagina++">Siguiente</button>
+        </div>
+    </div>;
+
+    async Task Guardar()
+    {
+        try
+        {
+            // Validaciones necesarias antes de enviar el movimiento a SQL Server.
+            if (actual.IdCaja <= 0)
+            {
+                Msg("Seleccione una caja.", "alert-warning");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(actual.TipoMovimiento))
+            {
+                Msg("Seleccione el tipo de movimiento.", "alert-warning");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(actual.Concepto))
+            {
+                Msg("Escriba el concepto del movimiento.", "alert-warning");
+                return;
+            }
+
+            if (actual.Monto is null || actual.Monto <= 0)
+            {
+                Msg("El monto debe ser mayor que cero.", "alert-warning");
+                return;
+            }
+
+            // El campo Monto en SQL es decimal(10,2), por eso no acepta valores mayores a 99,999,999.99.
+            if (actual.Monto > 99999999.99m)
+            {
+                Msg("El monto es demasiado grande. Use un valor menor o igual a 99,999,999.99.", "alert-warning");
+                return;
+            }
+
+            if (editando)
+                Db.MovimientoCajas.Update(actual);
+            else
+                Db.MovimientoCajas.Add(actual);
+
+            await Db.SaveChangesAsync();
+            Msg("Movimiento guardado correctamente.", "alert-success");
+            Limpiar();
+            await Cargar();
+        }
+        catch (Exception ex)
+        {
+            Msg($"Error: {ObtenerErrorReal(ex)}", "alert-danger");
+        }
+    }
+
+    void Editar(MovimientoModel x)
+    {
+        actual = new MovimientoModel
+        {
+            IdMovimiento = x.IdMovimiento,
+            IdCaja = x.IdCaja,
+            TipoMovimiento = x.TipoMovimiento,
+            Concepto = x.Concepto,
+            Monto = x.Monto,
+            FechaHora = x.FechaHora
+        };
+        editando = true;
+    }
+
+    async Task Eliminar(int id)
+    {
+        try
+        {
+            var x = await Db.MovimientoCajas.FindAsync(id);
+            if (x != null)
+            {
+                Db.MovimientoCajas.Remove(x);
+                await Db.SaveChangesAsync();
+                Msg("Movimiento eliminado.", "alert-success");
+                await Cargar();
+            }
+        }
+        catch (Exception ex)
+        {
+            Msg($"Error: {ObtenerErrorReal(ex)}", "alert-danger");
+        }
+    }
+
+    void Limpiar()
+    {
+        actual = new MovimientoModel { TipoMovimiento = "Entrada", FechaHora = DateTime.Now };
+        editando = false;
+    }
+
+    void Msg(string t, string c)
+    {
+        mensaje = t;
+        claseMensaje = c;
+    }
+
+    void CerrarMensaje() => mensaje = null;
+
+    // Muestra el error interno cuando SQL Server devuelve un detalle más específico.
+    string ObtenerErrorReal(Exception ex) => ex.InnerException?.Message ?? ex.Message;
+}

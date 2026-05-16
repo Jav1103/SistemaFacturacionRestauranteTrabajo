@@ -1,0 +1,438 @@
+@page "/facturas"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.JSInterop
+@using SistemaFacturacionRestaurante.Models
+@using FacturaModel = SistemaFacturacionRestaurante.Models.Factura
+@using DeliveryModel = SistemaFacturacionRestaurante.Models.Delivery
+@inject AppDbContext Db
+@inject IJSRuntime JS
+
+<PageTitle>Facturas</PageTitle>
+
+<div class="crud-header">
+    <div>
+        <span class="eyebrow">Ventas</span>
+        <h1>Facturas</h1>
+    </div>
+</div>
+
+@* Modal central para mostrar mensajes de guardado, validación o error. *@
+<MensajeModal Texto="@mensaje" Clase="@claseMensaje" OnCerrar="@CerrarMensaje" />
+
+<div class="crud-grid">
+    <section class="panel">
+        <div class="panel-head">
+            <h2>@(editando ? "Editar factura" : "Nueva factura")</h2>
+        </div>
+        <div class="panel-body">
+            <div class="mb-3">
+                <label class="form-label">Número factura</label>
+                <InputText class="form-control" @bind-Value="actual.NumeroFactura" />
+            </div>
+
+            <div class="two-col">
+                <div class="mb-3">
+                    <label class="form-label">Fecha</label>
+                    <InputDate class="form-control" @bind-Value="actual.Fecha" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Hora</label>
+                    <InputText class="form-control" @bind-Value="horaTexto" />
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Cliente</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdCliente">
+                    <option value="0">Seleccione cliente</option>
+                    @foreach (var c in clientes)
+                    {
+                        <option value="@c.IdCliente">@c.Nombre @c.Apellido</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Mesero disponible</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdEmpleadoMesero">
+                    <option value="0">Seleccione mesero</option>
+                    @foreach (var e in meseros)
+                    {
+                        <option value="@e.IdEmpleado">#@e.IdEmpleado - @e.Nombre @e.Apellido</option>
+                    }
+                </InputSelect>
+                @if (!meseros.Any())
+                {
+                    <small class="text-danger">No hay meseros. Registrá empleados con cargo Mesero.</small>
+                }
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Usuario</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdUsuario">
+                    <option value="0">Seleccione usuario</option>
+                    @foreach (var u in usuarios)
+                    {
+                        <option value="@u.IdUsuario">@u.Username (@u.Rol)</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Mesa</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdMesa">
+                    <option value="0">Seleccione mesa</option>
+                    @foreach (var m in mesas)
+                    {
+                        <option value="@m.IdMesa">Mesa @m.NumeroMesa - @m.Estado</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Delivery opcional</label>
+                <InputSelect class="form-select" @bind-Value="actual.IdDelivery">
+                    <option value="">Sin delivery</option>
+                    @foreach (var d in deliveries)
+                    {
+                        <option value="@d.IdDelivery">#@d.IdDelivery - @d.Direccion</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="two-col">
+                <div class="mb-3">
+                    <label class="form-label">Subtotal</label>
+                    <InputNumber class="form-control" @bind-Value="actual.Subtotal" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Impuesto</label>
+                    <InputNumber class="form-control" @bind-Value="actual.Impuesto" />
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Total</label>
+                <InputNumber class="form-control" @bind-Value="actual.Total" />
+            </div>
+
+            <div class="d-flex gap-2">
+                <button class="btn-main" @onclick="Guardar">@(editando ? "Actualizar" : "Guardar")</button>
+                <button class="btn-soft" @onclick="Limpiar">Limpiar</button>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2>Listado</h2>
+            <span class="badge-soft">@Filtrados.Count() factura(s)</span>
+        </div>
+        <div class="panel-body">
+            <div class="searchbar">
+                <InputText class="form-control" placeholder="Buscar factura, cliente, mesero..." @bind-Value="busqueda" @bind-Value:event="oninput" />
+            </div>
+
+            @Tabla()
+
+            <div class="d-flex justify-content-center gap-2 mt-3">
+                <button class="btn-soft" @onclick="DescargarFacturas">Descargar datos</button>
+                <button class="btn-soft" @onclick="ImprimirFacturas">Imprimir datos</button>
+            </div>
+        </div>
+    </section>
+</div>
+
+@code {
+    List<FacturaModel> datos = new();
+    List<Cliente> clientes = new();
+    List<Empleado> meseros = new();
+    List<Usuario> usuarios = new();
+    List<Mesa> mesas = new();
+    List<DeliveryModel> deliveries = new();
+
+    FacturaModel actual = new() { NumeroFactura = "", Fecha = DateOnly.FromDateTime(DateTime.Today) };
+    bool editando;
+    string horaTexto = DateTime.Now.ToString("HH:mm");
+    string busqueda = "";
+    int pagina = 1, tamanoPagina = 8;
+    string? mensaje;
+    string claseMensaje = "alert-success";
+
+    IEnumerable<FacturaModel> Filtrados => datos.Where(x =>
+        string.IsNullOrWhiteSpace(busqueda) ||
+        $"{x.IdFactura} {x.NumeroFactura} {x.IdClienteNavigation?.Nombre} {x.IdClienteNavigation?.Apellido} {x.IdEmpleadoMeseroNavigation?.Nombre} {x.IdMesaNavigation?.NumeroMesa}".Contains(busqueda, StringComparison.OrdinalIgnoreCase));
+
+    IEnumerable<FacturaModel> Paginados => Filtrados.Skip((pagina - 1) * tamanoPagina).Take(tamanoPagina);
+    int TotalPaginas => Math.Max(1, (int)Math.Ceiling(Filtrados.Count() / (double)tamanoPagina));
+
+    protected override async Task OnInitializedAsync() => await Cargar();
+
+    // Carga catálogos y facturas desde SQL Server para llenar formularios y listado.
+    async Task Cargar()
+    {
+        clientes = await Db.Clientes.AsNoTracking().OrderBy(c => c.Nombre).ToListAsync();
+        meseros = await Db.Empleados.AsNoTracking().Where(e => e.Cargo != null && e.Cargo.ToLower().Contains("mesero")).OrderBy(e => e.Nombre).ToListAsync();
+        usuarios = await Db.Usuarios.AsNoTracking().OrderBy(u => u.Username).ToListAsync();
+        mesas = await Db.Mesas.AsNoTracking().OrderBy(m => m.NumeroMesa).ToListAsync();
+        deliveries = await Db.Deliveries.AsNoTracking().OrderByDescending(d => d.IdDelivery).ToListAsync();
+        datos = await Db.Facturas
+            .Include(f => f.IdClienteNavigation)
+            .Include(f => f.IdEmpleadoMeseroNavigation)
+            .Include(f => f.IdMesaNavigation)
+            .Include(f => f.IdDeliveryNavigation)
+            .AsNoTracking()
+            .OrderByDescending(x => x.IdFactura)
+            .ToListAsync();
+    }
+
+    RenderFragment Tabla() => @<div>
+        @if (!Paginados.Any())
+        {
+            <div class="alert alert-info">No hay facturas registradas.</div>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Número</th>
+                        <th>Cliente</th>
+                        <th>Mesa</th>
+                        <th>Mesero</th>
+                        <th>Delivery</th>
+                        <th>Fecha</th>
+                        <th>Total</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in Paginados)
+                    {
+                        <tr>
+                            <td>@x.NumeroFactura</td>
+                            <td>@x.IdClienteNavigation?.Nombre @x.IdClienteNavigation?.Apellido</td>
+                            <td>Mesa @x.IdMesaNavigation?.NumeroMesa</td>
+                            <td>#@x.IdEmpleadoMesero - @x.IdEmpleadoMeseroNavigation?.Nombre @x.IdEmpleadoMeseroNavigation?.Apellido</td>
+                            <td>@(x.IdDeliveryNavigation != null ? $"#{x.IdDeliveryNavigation.IdDelivery}" : "No")</td>
+                            <td>@x.Fecha.ToString("dd/MM/yyyy")</td>
+                            <td>C$ @((x.Total ?? 0).ToString("N2"))</td>
+                            <td>
+                                <button class="btn-edit me-1" @onclick="() => Editar(x)">Editar</button>
+                                <button class="btn-delete" @onclick="() => Eliminar(x.IdFactura)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @Paginador()
+        }
+    </div>;
+
+    RenderFragment Paginador() => @<div class="pager">
+        <span>Página @pagina de @TotalPaginas</span>
+        <div>
+            <button class="btn-soft me-2" disabled="@(pagina <= 1)" @onclick="() => pagina--">Anterior</button>
+            <button class="btn-soft" disabled="@(pagina >= TotalPaginas)" @onclick="() => pagina++">Siguiente</button>
+        </div>
+    </div>;
+
+    // Valida y guarda la factura en SQL Server.
+    async Task Guardar()
+    {
+        try
+        {
+            if (!TimeOnly.TryParse(horaTexto, out var h))
+            {
+                Msg("Hora inválida. Use formato HH:mm.", "alert-warning");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(actual.NumeroFactura) || actual.IdCliente <= 0 || actual.IdEmpleadoMesero <= 0 || actual.IdUsuario <= 0 || actual.IdMesa <= 0)
+            {
+                Msg("Complete número, cliente, mesero, usuario y mesa.", "alert-warning");
+                return;
+            }
+
+            actual.Hora = h;
+            actual.Subtotal ??= 0;
+            actual.Impuesto ??= 0;
+            actual.Total ??= actual.Subtotal + actual.Impuesto;
+
+            if (editando)
+                Db.Facturas.Update(actual);
+            else
+                Db.Facturas.Add(actual);
+
+            var mesa = await Db.Mesas.FindAsync(actual.IdMesa);
+            if (mesa != null)
+                mesa.Estado = "Ocupada";
+
+            await Db.SaveChangesAsync();
+            Msg("Factura guardada.", "alert-success");
+            Limpiar();
+            await Cargar();
+        }
+        catch (Exception ex)
+        {
+            Msg($"Error: {ex.Message}", "alert-danger");
+        }
+    }
+
+    void Editar(FacturaModel x)
+    {
+        actual = new FacturaModel
+        {
+            IdFactura = x.IdFactura,
+            NumeroFactura = x.NumeroFactura,
+            Fecha = x.Fecha,
+            Hora = x.Hora,
+            Subtotal = x.Subtotal,
+            Impuesto = x.Impuesto,
+            Total = x.Total,
+            IdCliente = x.IdCliente,
+            IdEmpleadoMesero = x.IdEmpleadoMesero,
+            IdUsuario = x.IdUsuario,
+            IdMesa = x.IdMesa,
+            IdDelivery = x.IdDelivery
+        };
+
+        horaTexto = x.Hora.ToString("HH:mm");
+        editando = true;
+    }
+
+    async Task Eliminar(int id)
+    {
+        try
+        {
+            var x = await Db.Facturas.FindAsync(id);
+            if (x != null)
+            {
+                Db.Facturas.Remove(x);
+                await Db.SaveChangesAsync();
+                Msg("Factura eliminada.", "alert-success");
+                await Cargar();
+            }
+        }
+        catch
+        {
+            Msg("No se puede eliminar porque tiene detalle o pagos relacionados.", "alert-danger");
+        }
+    }
+
+    void Limpiar()
+    {
+        actual = new FacturaModel { NumeroFactura = "", Fecha = DateOnly.FromDateTime(DateTime.Today) };
+        horaTexto = DateTime.Now.ToString("HH:mm");
+        editando = false;
+    }
+
+    // Descarga las facturas visibles según la búsqueda actual en formato CSV.
+    async Task DescargarFacturas()
+    {
+        var csv = new System.Text.StringBuilder();
+        csv.AppendLine("Numero,Cliente,Mesa,Mesero,Delivery,Fecha,Subtotal,Impuesto,Total");
+
+        foreach (var f in Filtrados)
+        {
+            csv.AppendLine(string.Join(",", new[]
+            {
+                Csv(f.NumeroFactura),
+                Csv($"{f.IdClienteNavigation?.Nombre} {f.IdClienteNavigation?.Apellido}"),
+                Csv($"Mesa {f.IdMesaNavigation?.NumeroMesa}"),
+                Csv($"{f.IdEmpleadoMeseroNavigation?.Nombre} {f.IdEmpleadoMeseroNavigation?.Apellido}"),
+                Csv(f.IdDeliveryNavigation != null ? $"Delivery #{f.IdDeliveryNavigation.IdDelivery}" : "Sin delivery"),
+                Csv(f.Fecha.ToString("dd/MM/yyyy")),
+                Csv((f.Subtotal ?? 0).ToString("N2")),
+                Csv((f.Impuesto ?? 0).ToString("N2")),
+                Csv((f.Total ?? 0).ToString("N2"))
+            }));
+        }
+
+        await DescargarArchivo("facturas.csv", csv.ToString());
+    }
+
+    // Abre una ventana de impresión con las facturas filtradas.
+    async Task ImprimirFacturas()
+    {
+        var html = new System.Text.StringBuilder();
+        html.AppendLine("<h1>Reporte de Facturas</h1>");
+        html.AppendLine("<table><thead><tr><th>Número</th><th>Cliente</th><th>Mesa</th><th>Mesero</th><th>Delivery</th><th>Fecha</th><th>Total</th></tr></thead><tbody>");
+
+        foreach (var f in Filtrados)
+        {
+            html.AppendLine($"<tr><td>{Html(f.NumeroFactura)}</td><td>{Html($"{f.IdClienteNavigation?.Nombre} {f.IdClienteNavigation?.Apellido}")}</td><td>{Html($"Mesa {f.IdMesaNavigation?.NumeroMesa}")}</td><td>{Html($"{f.IdEmpleadoMeseroNavigation?.Nombre} {f.IdEmpleadoMeseroNavigation?.Apellido}")}</td><td>{Html(f.IdDeliveryNavigation != null ? $"Delivery #{f.IdDeliveryNavigation.IdDelivery}" : "Sin delivery")}</td><td>{Html(f.Fecha.ToString("dd/MM/yyyy"))}</td><td>C$ {Html((f.Total ?? 0).ToString("N2"))}</td></tr>");
+        }
+
+        html.AppendLine("</tbody></table>");
+        await ImprimirHtml("Facturas", html.ToString());
+    }
+
+    async Task DescargarArchivo(string nombreArchivo, string contenido)
+    {
+        var script = $@"
+            (() => {{
+                const blob = new Blob([{System.Text.Json.JsonSerializer.Serialize(contenido)}], {{ type: 'text/csv;charset=utf-8;' }});
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = {System.Text.Json.JsonSerializer.Serialize(nombreArchivo)};
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(link.href);
+            }})();";
+
+        await JS.InvokeVoidAsync("eval", script);
+    }
+
+    async Task ImprimirHtml(string titulo, string cuerpo)
+    {
+        var htmlCompleto = $@"
+            <html>
+            <head>
+                <title>{Html(titulo)}</title>
+                <style>
+                    body {{ font-family: Arial, sans-serif; padding: 24px; }}
+                    h1 {{ font-size: 22px; margin-bottom: 16px; }}
+                    table {{ width: 100%; border-collapse: collapse; }}
+                    th, td {{ border: 1px solid #333; padding: 8px; font-size: 12px; text-align: left; }}
+                    th {{ background: #eeeeee; }}
+                </style>
+            </head>
+            <body>{cuerpo}</body>
+            </html>";
+
+        var script = $@"
+            (() => {{
+                const w = window.open('', '_blank');
+                w.document.open();
+                w.document.write({System.Text.Json.JsonSerializer.Serialize(htmlCompleto)});
+                w.document.close();
+                w.focus();
+                w.print();
+            }})();";
+
+        await JS.InvokeVoidAsync("eval", script);
+    }
+
+    string Csv(string? valor)
+    {
+        valor ??= "";
+        valor = valor.Replace("\"", "\"\"");
+        return $"\"{valor}\"";
+    }
+
+    string Html(string? valor) => System.Net.WebUtility.HtmlEncode(valor ?? "");
+
+    void Msg(string t, string c)
+    {
+        mensaje = t;
+        claseMensaje = c;
+    }
+
+    void CerrarMensaje()
+    {
+        mensaje = null;
+    }
+}

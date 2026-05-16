@@ -1,0 +1,19 @@
+@page "/categorias/nuevo"
+@page "/categorias/editar"
+@using Microsoft.AspNetCore.Components
+@inject NavigationManager Nav
+
+<PageTitle>Categorías</PageTitle>
+
+<div class="content-card">
+    <h3>Formulario de categorías</h3>
+
+    <a class="btn btn-warning fw-bold" href="categorias">Ir a categorías</a>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Nav.NavigateTo("/categorias", replace: true);
+    }
+}

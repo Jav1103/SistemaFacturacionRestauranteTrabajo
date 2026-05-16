@@ -1,0 +1,17 @@
+@page "/productos/nuevo"
+@inject Microsoft.AspNetCore.Components.NavigationManager Nav
+
+<PageTitle>Productos</PageTitle>
+
+<div class="content-card">
+    <h3>Productos</h3>
+    <p>La creación, edición y eliminación de productos ahora se maneja desde el módulo principal.</p>
+    <a class="btn btn-warning fw-bold" href="productos">Ir a productos</a>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Nav.NavigateTo("/productos", replace: true);
+    }
+}
